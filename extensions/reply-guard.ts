@@ -68,7 +68,6 @@ export default function (pi: ExtensionAPI) {
 	pi.on("message_start", (event) => {
 		record("message_start", { role: event.message.role });
 		if (event.message.role === "user") rewrites = 0;
-		if (event.message.role === "user" || event.message.role === "assistant") pending = undefined;
 	});
 
 	pi.on("message_end", async (event, ctx) => {
@@ -99,14 +98,14 @@ export default function (pi: ExtensionAPI) {
 		return { message: { ...message, content } };
 	});
 
-	pi.on("agent_before_settle", async (event, ctx) => {
+	pi.on("turn_end", async (event, ctx) => {
 		const result = pending;
 		pending = undefined;
 		if (!result) return;
 		ctx.ui.setStatus(NAME, result.showVerdicts !== false && result.verdicts.length > 0 ? statusText(result) : undefined);
 		const entry = { type: "custom" as const, customType: VERDICT, data: result };
 		const failed = result.verdicts.filter((verdict) => verdict.failed);
-		record("agent_before_settle", { outcome: event.outcome, attempt: result.attempt, failedSkills: failed.map((verdict) => verdict.name) });
+		record("verdict", { outcome: event.outcome, attempt: result.attempt, failedSkills: failed.map((verdict) => verdict.name) });
 		if (failed.length === 0 || event.outcome !== "completed") {
 			record("reply_released", { checked: result.verdicts.length > 0, displayed: result.reply !== undefined });
 			result.trace = config.debug ? trace.splice(0) : undefined;
