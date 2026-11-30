@@ -6,7 +6,7 @@ import { registerUI, statusText } from "./ui.js";
 
 function rewriteText(failed: Verdict[], skills: Spec[] = []): string {
 	return [
-		"Your last reply was hidden from the end-user because it does not adhere to the following skills:",
+		"Your last reply was blocked. The user cannot see it because it does not adhere to the following skills:",
 		...failed.map((verdict) => `- ${verdict.name}`),
 		"Rewrite the reply in a manner that adheres to these skills. If you have not already read them in full, please do before proceeding.",
 		...(skills.length > 0 ? ["", promptSection(skills)] : []),
@@ -84,14 +84,19 @@ export default function (pi: ExtensionAPI) {
 			? { model: config.model, ms: 0, verdicts: [] }
 			: await check(ctx, config, specs, request, reply, config.debug ? record : undefined);
 		const failed = result.verdicts.filter((verdict) => verdict.failed);
-		const content = message.content.map((block) => block.type === "text" ? { ...block, text: ui.tag(block.text) } : block);
-		const hidden = ui.hide(content.flatMap((block) => block.type === "text" ? [block.text] : []));
+		const boxed = config.showVerdicts && (result.verdicts.length > 0 || config.debug);
+		const texts = message.content.flatMap((block) => block.type === "text" ? [block.text] : []);
+		const blocked = failed.length > 0 ? ui.block(message.timestamp, texts) : undefined;
+		const content = message.content.map((block) => block.type !== "text" ? block
+			: { ...block, text: blocked ? "" : boxed ? ui.tag(block.text) : block.text });
+		const hidden = !blocked && boxed ? ui.hide(content.flatMap((block) => block.type === "text" ? [block.text] : [])) : [];
 		pending = {
 			...result,
 			attempt: rewrites + 1,
 			showVerdicts: config.showVerdicts,
 			hidden,
-			reply: failed.length === 0 ? reply : undefined,
+			blocked,
+			reply: hidden.length > 0 ? reply : undefined,
 			failedReply: config.debug && failed.length > 0 ? reply : undefined,
 			rewrite: config.debug && failed.length > 0 ? rewriteText(failed, injected(failed)) : undefined,
 		};

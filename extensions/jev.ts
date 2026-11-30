@@ -24,6 +24,7 @@ export interface Check {
 	verdicts: Verdict[];
 	rewrite?: string;
 	hidden?: string[];
+	blocked?: { timestamp: number; texts: string[] };
 	reply?: string;
 	failedReply?: string;
 	trace?: DebugEvent[];

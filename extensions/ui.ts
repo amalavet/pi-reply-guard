@@ -43,14 +43,20 @@ export function statusText(result: Check): string {
 
 export function registerUI(pi: ExtensionAPI, guarding: () => boolean) {
 	const hidden = new Set<string>();
+	const blocked = new Map<number, string[]>();
 
 	pi.on("context", (event) => ({
-		messages: event.messages.map((message) => message.role === "assistant" ? {
-			...message,
-			content: message.content.map((block) => block.type === "text"
-				? { ...block, text: block.text.replace(/\n\n<!--reply-guard:[\da-f-]+-->$/, "") }
-				: block),
-		} : message),
+		messages: event.messages.map((message) => {
+			if (message.role !== "assistant") return message;
+			const texts = blocked.get(message.timestamp);
+			let index = 0;
+			return {
+				...message,
+				content: message.content.map((block) => block.type === "text"
+					? { ...block, text: (texts?.[index++] ?? block.text).replace(/\n\n<!--reply-guard:[\da-f-]+-->$/, "") }
+					: block),
+			};
+		}),
 	}));
 
 	pi.registerMarkdownTransformer((markdown, context) => {
@@ -61,12 +67,11 @@ export function registerUI(pi: ExtensionAPI, guarding: () => boolean) {
 
 	pi.registerEntryRenderer<Check>(VERDICT, (entry, { expanded }, theme) => {
 		const result = entry.data;
-		const content = new Container();
-		if (!result) return content;
+		if (!result) return undefined;
 		if (result.showVerdicts === false || (result.verdicts.length === 0 && !result.trace?.length)) {
-			if (result.reply) content.addChild(new Markdown(result.reply, 1, 0, getMarkdownTheme()));
-			return content;
+			return result.reply ? new Markdown(result.reply, 1, 0, getMarkdownTheme()) : undefined;
 		}
+		const content = new Container();
 
 		const attempt = result.attempt !== undefined && result.attempt > 1 ? `attempt ${result.attempt} ` : "";
 		const header = `${theme.fg("customMessageLabel", `[${NAME}]`)} ${theme.fg("dim", `${attempt}${result.model} ${result.ms}ms`)}`;
@@ -96,11 +101,18 @@ export function registerUI(pi: ExtensionAPI, guarding: () => boolean) {
 
 	function restore(ctx: ExtensionContext) {
 		hidden.clear();
+		blocked.clear();
 		for (const entry of ctx.sessionManager.getBranch()) {
 			if (entry.type !== "custom" || entry.customType !== VERDICT) continue;
 			const result = entry.data as Check | undefined;
 			for (const hash of result?.hidden ?? []) hidden.add(hash);
+			if (result?.blocked) blocked.set(result.blocked.timestamp, result.blocked.texts);
 		}
+	}
+
+	function block(timestamp: number, texts: string[]) {
+		blocked.set(timestamp, texts);
+		return { timestamp, texts };
 	}
 
 	function hide(texts: string[]): string[] {
@@ -111,5 +123,5 @@ export function registerUI(pi: ExtensionAPI, guarding: () => boolean) {
 
 	pi.on("session_start", (_event, ctx) => restore(ctx));
 	pi.on("session_tree", (_event, ctx) => restore(ctx));
-	return { hide, restore, tag: (text: string) => `${text}\n\n<!--reply-guard:${randomUUID()}-->` };
+	return { block, hide, restore, tag: (text: string) => `${text}\n\n<!--reply-guard:${randomUUID()}-->` };
 }
